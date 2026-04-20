@@ -1,7 +1,14 @@
 % --------------------------------------------------
 % Restaurant Expert System (GUI KB)
 % Dynamic filtering via chosen/2
-% No ask/known prompts here
+% Knowledge base populated with real restaurants walkable from the Minerva
+% residence hall at 2250 Van Ness Ave, San Francisco, CA 94109.
+%
+% Distance rubric (walking time from 2250 Van Ness Ave):
+%   near      : up to 15 minutes
+%   moderate  : 15 to 30 minutes
+%   far       : more than 30 minutes
+% walk_minutes/2 stores the estimated walking time for traceability.
 % --------------------------------------------------
 
 :- dynamic chosen/2.
@@ -13,7 +20,7 @@
 % DOMAINS
 % ==================================================
 
-domain(cuisine, [italian, japanese, indian, mexican, korean, cafe, chinese, mediterranean, american]).
+domain(cuisine, [italian, indian, mexican, korean, chinese, mediterranean]).
 domain(budget, [low, medium, high]).
 domain(distance, [near, moderate, far]).
 domain(dietary, [none, vegetarian, vegan, halal, gluten_free]).
@@ -25,189 +32,196 @@ domain(vibe, [quiet, casual, trendy, cozy, fast]).
 domain(open_now, [yes, no]).
 
 % ==================================================
-% SAME MOCK DATA AS restaurant_kb_ask.pl
+% RESTAURANTS (10 real venues near 2250 Van Ness Ave)
 % ==================================================
 
-restaurant(pasta_haven).
-restaurant(sushi_corner).
-restaurant(spice_route).
-restaurant(taco_trail).
-restaurant(han_river_kitchen).
-restaurant(green_bowl).
-restaurant(dragon_wok).
-restaurant(cedar_grill).
-restaurant(burger_lab).
-restaurant(moonlight_pizza).
+restaurant(seven_hills).
+restaurant(fiorella_polk).
+restaurant(bonita_taqueria).
+restaurant(el_super_burrito).
+restaurant(kasa_indian).
+restaurant(darbar).
+restaurant(ssal).
+restaurant(kkochi_bbq).
+restaurant(mini_potstickers).
+restaurant(ararat_kebab).
 
-display_name(pasta_haven, 'Pasta Haven').
-display_name(sushi_corner, 'Sushi Corner').
-display_name(spice_route, 'Spice Route').
-display_name(taco_trail, 'Taco Trail').
-display_name(han_river_kitchen, 'Han River Kitchen').
-display_name(green_bowl, 'Green Bowl').
-display_name(dragon_wok, 'Dragon Wok').
-display_name(cedar_grill, 'Cedar Grill').
-display_name(burger_lab, 'Burger Lab').
-display_name(moonlight_pizza, 'Moonlight Pizza').
+display_name(seven_hills, 'Seven Hills').
+display_name(fiorella_polk, 'Fiorella Polk').
+display_name(bonita_taqueria, 'Bonita Taqueria y Rotisserie').
+display_name(el_super_burrito, 'El Super Burrito').
+display_name(kasa_indian, 'Kasa Indian Eatery').
+display_name(darbar, 'Darbar Restaurant').
+display_name(ssal, 'Ssal').
+display_name(kkochi_bbq, 'KKOCHI Grilled Korean BBQ').
+display_name(mini_potstickers, 'Mini Potstickers').
+display_name(ararat_kebab, 'Ararat Kebab & Gyros').
 
-address(pasta_haven, '12 Market Street').
-address(sushi_corner, '8 College Avenue').
-address(spice_route, '21 Grand Road').
-address(taco_trail, '5 Central Plaza').
-address(han_river_kitchen, '44 River Lane').
-address(green_bowl, '3 Library Square').
-address(dragon_wok, '77 East Station Road').
-address(cedar_grill, '19 Cedar Street').
-address(burger_lab, '15 Union Square').
-address(moonlight_pizza, '90 Sunset Avenue').
+address(seven_hills, '1896 Hyde St, San Francisco, CA 94109').
+address(fiorella_polk, '2238 Polk St, San Francisco, CA 94109').
+address(bonita_taqueria, '2227 Polk St, San Francisco, CA 94109').
+address(el_super_burrito, '1200 Polk St, San Francisco, CA 94109').
+address(kasa_indian, '1356 Polk St, San Francisco, CA 94109').
+address(darbar, '1412 Polk St, San Francisco, CA 94109').
+address(ssal, '2226 Polk St, San Francisco, CA 94109').
+address(kkochi_bbq, '807 Geary St, San Francisco, CA 94109').
+address(mini_potstickers, '1639 Polk St, San Francisco, CA 94109').
+address(ararat_kebab, '612 O''Farrell St, San Francisco, CA 94109').
 
-cuisine(pasta_haven, italian).
-cuisine(sushi_corner, japanese).
-cuisine(spice_route, indian).
-cuisine(taco_trail, mexican).
-cuisine(han_river_kitchen, korean).
-cuisine(green_bowl, cafe).
-cuisine(dragon_wok, chinese).
-cuisine(cedar_grill, mediterranean).
-cuisine(burger_lab, american).
-cuisine(moonlight_pizza, italian).
+% Estimated walking minutes from 2250 Van Ness Ave (for report traceability).
+walk_minutes(seven_hills, 13).
+walk_minutes(fiorella_polk, 6).
+walk_minutes(bonita_taqueria, 6).
+walk_minutes(el_super_burrito, 25).
+walk_minutes(kasa_indian, 22).
+walk_minutes(darbar, 20).
+walk_minutes(ssal, 6).
+walk_minutes(kkochi_bbq, 28).
+walk_minutes(mini_potstickers, 17).
+walk_minutes(ararat_kebab, 35).
 
-budget(pasta_haven, medium).
-budget(sushi_corner, medium).
-budget(spice_route, low).
-budget(taco_trail, low).
-budget(han_river_kitchen, medium).
-budget(green_bowl, low).
-budget(dragon_wok, low).
-budget(cedar_grill, medium).
-budget(burger_lab, medium).
-budget(moonlight_pizza, low).
+cuisine(seven_hills, italian).
+cuisine(fiorella_polk, italian).
+cuisine(bonita_taqueria, mexican).
+cuisine(el_super_burrito, mexican).
+cuisine(kasa_indian, indian).
+cuisine(darbar, indian).
+cuisine(ssal, korean).
+cuisine(kkochi_bbq, korean).
+cuisine(mini_potstickers, chinese).
+cuisine(ararat_kebab, mediterranean).
 
-distance(pasta_haven, near).
-distance(sushi_corner, near).
-distance(spice_route, moderate).
-distance(taco_trail, near).
-distance(han_river_kitchen, moderate).
-distance(green_bowl, near).
-distance(dragon_wok, far).
-distance(cedar_grill, moderate).
-distance(burger_lab, near).
-distance(moonlight_pizza, far).
+budget(seven_hills, high).
+budget(fiorella_polk, medium).
+budget(bonita_taqueria, medium).
+budget(el_super_burrito, low).
+budget(kasa_indian, low).
+budget(darbar, medium).
+budget(ssal, high).
+budget(kkochi_bbq, medium).
+budget(mini_potstickers, low).
+budget(ararat_kebab, low).
 
-dietary_option(pasta_haven, none).
-dietary_option(pasta_haven, vegetarian).
-dietary_option(sushi_corner, none).
-dietary_option(sushi_corner, vegetarian).
-dietary_option(spice_route, none).
-dietary_option(spice_route, vegetarian).
-dietary_option(spice_route, vegan).
-dietary_option(taco_trail, none).
-dietary_option(taco_trail, vegetarian).
-dietary_option(taco_trail, halal).
-dietary_option(han_river_kitchen, none).
-dietary_option(han_river_kitchen, halal).
-dietary_option(green_bowl, none).
-dietary_option(green_bowl, vegetarian).
-dietary_option(green_bowl, vegan).
-dietary_option(green_bowl, gluten_free).
-dietary_option(dragon_wok, none).
-dietary_option(dragon_wok, vegetarian).
-dietary_option(cedar_grill, none).
-dietary_option(cedar_grill, vegetarian).
-dietary_option(cedar_grill, halal).
-dietary_option(burger_lab, none).
-dietary_option(moonlight_pizza, none).
-dietary_option(moonlight_pizza, vegetarian).
+distance(seven_hills, near).
+distance(fiorella_polk, near).
+distance(bonita_taqueria, near).
+distance(el_super_burrito, moderate).
+distance(kasa_indian, moderate).
+distance(darbar, moderate).
+distance(ssal, near).
+distance(kkochi_bbq, moderate).
+distance(mini_potstickers, moderate).
+distance(ararat_kebab, far).
 
-meal_type(pasta_haven, lunch).
-meal_type(pasta_haven, dinner).
-meal_type(sushi_corner, lunch).
-meal_type(sushi_corner, dinner).
-meal_type(spice_route, lunch).
-meal_type(spice_route, dinner).
-meal_type(taco_trail, lunch).
-meal_type(taco_trail, dinner).
-meal_type(taco_trail, snack).
-meal_type(han_river_kitchen, dinner).
-meal_type(green_bowl, breakfast).
-meal_type(green_bowl, lunch).
-meal_type(green_bowl, snack).
-meal_type(dragon_wok, lunch).
-meal_type(dragon_wok, dinner).
-meal_type(cedar_grill, lunch).
-meal_type(cedar_grill, dinner).
-meal_type(burger_lab, lunch).
-meal_type(burger_lab, dinner).
-meal_type(moonlight_pizza, dinner).
-meal_type(moonlight_pizza, snack).
+dietary_option(seven_hills, none).
+dietary_option(seven_hills, vegetarian).
+dietary_option(fiorella_polk, none).
+dietary_option(fiorella_polk, vegetarian).
+dietary_option(bonita_taqueria, none).
+dietary_option(bonita_taqueria, vegetarian).
+dietary_option(el_super_burrito, none).
+dietary_option(el_super_burrito, vegetarian).
+dietary_option(kasa_indian, none).
+dietary_option(kasa_indian, vegetarian).
+dietary_option(kasa_indian, vegan).
+dietary_option(kasa_indian, gluten_free).
+dietary_option(darbar, none).
+dietary_option(darbar, vegetarian).
+dietary_option(darbar, vegan).
+dietary_option(ssal, none).
+dietary_option(kkochi_bbq, none).
+dietary_option(kkochi_bbq, vegetarian).
+dietary_option(mini_potstickers, none).
+dietary_option(mini_potstickers, vegetarian).
+dietary_option(ararat_kebab, none).
+dietary_option(ararat_kebab, vegetarian).
+dietary_option(ararat_kebab, halal).
 
-dining_mode(pasta_haven, dine_in).
-dining_mode(pasta_haven, takeaway).
-dining_mode(sushi_corner, dine_in).
-dining_mode(sushi_corner, takeaway).
-dining_mode(sushi_corner, delivery).
-dining_mode(spice_route, dine_in).
-dining_mode(spice_route, takeaway).
-dining_mode(spice_route, delivery).
-dining_mode(taco_trail, takeaway).
-dining_mode(taco_trail, delivery).
-dining_mode(han_river_kitchen, dine_in).
-dining_mode(han_river_kitchen, takeaway).
-dining_mode(green_bowl, dine_in).
-dining_mode(green_bowl, takeaway).
-dining_mode(dragon_wok, takeaway).
-dining_mode(dragon_wok, delivery).
-dining_mode(cedar_grill, dine_in).
-dining_mode(cedar_grill, takeaway).
-dining_mode(burger_lab, dine_in).
-dining_mode(burger_lab, takeaway).
-dining_mode(burger_lab, delivery).
-dining_mode(moonlight_pizza, takeaway).
-dining_mode(moonlight_pizza, delivery).
+meal_type(seven_hills, dinner).
+meal_type(fiorella_polk, lunch).
+meal_type(fiorella_polk, dinner).
+meal_type(bonita_taqueria, lunch).
+meal_type(bonita_taqueria, dinner).
+meal_type(el_super_burrito, lunch).
+meal_type(el_super_burrito, dinner).
+meal_type(el_super_burrito, snack).
+meal_type(kasa_indian, lunch).
+meal_type(kasa_indian, dinner).
+meal_type(darbar, lunch).
+meal_type(darbar, dinner).
+meal_type(ssal, dinner).
+meal_type(kkochi_bbq, dinner).
+meal_type(mini_potstickers, lunch).
+meal_type(mini_potstickers, dinner).
+meal_type(mini_potstickers, snack).
+meal_type(ararat_kebab, lunch).
+meal_type(ararat_kebab, dinner).
+meal_type(ararat_kebab, snack).
 
-spice_level(pasta_haven, mild).
-spice_level(sushi_corner, mild).
-spice_level(spice_route, spicy).
-spice_level(taco_trail, spicy).
-spice_level(han_river_kitchen, spicy).
-spice_level(green_bowl, mild).
-spice_level(dragon_wok, medium).
-spice_level(cedar_grill, medium).
-spice_level(burger_lab, mild).
-spice_level(moonlight_pizza, mild).
+dining_mode(seven_hills, dine_in).
+dining_mode(fiorella_polk, dine_in).
+dining_mode(fiorella_polk, takeaway).
+dining_mode(bonita_taqueria, dine_in).
+dining_mode(bonita_taqueria, takeaway).
+dining_mode(bonita_taqueria, delivery).
+dining_mode(el_super_burrito, takeaway).
+dining_mode(el_super_burrito, delivery).
+dining_mode(kasa_indian, dine_in).
+dining_mode(kasa_indian, takeaway).
+dining_mode(kasa_indian, delivery).
+dining_mode(darbar, dine_in).
+dining_mode(darbar, takeaway).
+dining_mode(ssal, dine_in).
+dining_mode(kkochi_bbq, dine_in).
+dining_mode(mini_potstickers, dine_in).
+dining_mode(mini_potstickers, takeaway).
+dining_mode(mini_potstickers, delivery).
+dining_mode(ararat_kebab, takeaway).
+dining_mode(ararat_kebab, delivery).
 
-group_fit(pasta_haven, small_group).
-group_fit(sushi_corner, solo).
-group_fit(spice_route, small_group).
-group_fit(taco_trail, solo).
-group_fit(han_river_kitchen, large_group).
-group_fit(green_bowl, solo).
-group_fit(dragon_wok, small_group).
-group_fit(cedar_grill, large_group).
-group_fit(burger_lab, large_group).
-group_fit(moonlight_pizza, small_group).
+spice_level(seven_hills, mild).
+spice_level(fiorella_polk, mild).
+spice_level(bonita_taqueria, spicy).
+spice_level(el_super_burrito, spicy).
+spice_level(kasa_indian, spicy).
+spice_level(darbar, spicy).
+spice_level(ssal, medium).
+spice_level(kkochi_bbq, spicy).
+spice_level(mini_potstickers, medium).
+spice_level(ararat_kebab, medium).
 
-vibe_type(pasta_haven, cozy).
-vibe_type(sushi_corner, casual).
-vibe_type(spice_route, casual).
-vibe_type(taco_trail, fast).
-vibe_type(han_river_kitchen, trendy).
-vibe_type(green_bowl, quiet).
-vibe_type(dragon_wok, casual).
-vibe_type(cedar_grill, cozy).
-vibe_type(burger_lab, trendy).
-vibe_type(moonlight_pizza, casual).
+group_fit(seven_hills, small_group).
+group_fit(fiorella_polk, small_group).
+group_fit(bonita_taqueria, small_group).
+group_fit(el_super_burrito, solo).
+group_fit(kasa_indian, solo).
+group_fit(darbar, small_group).
+group_fit(ssal, small_group).
+group_fit(kkochi_bbq, large_group).
+group_fit(mini_potstickers, small_group).
+group_fit(ararat_kebab, solo).
 
-open_now(pasta_haven, yes).
-open_now(sushi_corner, yes).
-open_now(spice_route, yes).
-open_now(taco_trail, yes).
-open_now(han_river_kitchen, yes).
-open_now(green_bowl, yes).
-open_now(dragon_wok, no).
-open_now(cedar_grill, yes).
-open_now(burger_lab, yes).
-open_now(moonlight_pizza, no).
+vibe_type(seven_hills, cozy).
+vibe_type(fiorella_polk, casual).
+vibe_type(bonita_taqueria, casual).
+vibe_type(el_super_burrito, fast).
+vibe_type(kasa_indian, fast).
+vibe_type(darbar, cozy).
+vibe_type(ssal, trendy).
+vibe_type(kkochi_bbq, casual).
+vibe_type(mini_potstickers, casual).
+vibe_type(ararat_kebab, fast).
+
+open_now(seven_hills, yes).
+open_now(fiorella_polk, yes).
+open_now(bonita_taqueria, yes).
+open_now(el_super_burrito, yes).
+open_now(kasa_indian, yes).
+open_now(darbar, yes).
+open_now(ssal, no).
+open_now(kkochi_bbq, yes).
+open_now(mini_potstickers, yes).
+open_now(ararat_kebab, yes).
 
 % ==================================================
 % CURRENT GUI SELECTIONS
@@ -317,10 +331,14 @@ recommend(Restaurant) :- passes_sel(Restaurant).
 % VIABLE OPTIONS / NEXT QUESTION
 % ==================================================
 
+% Always retract the assumed fact, even if Goal fails. Without this, a
+% failing Goal leaves chosen(A, V) lingering in the database and blocks
+% subsequent viable_option/2 iterations (\+ chosen(A, _) sees the leak).
 assume_choice(A, V, Goal) :-
     assertz(chosen(A, V)),
-    call(Goal),
-    retract(chosen(A, V)).
+    ( call(Goal) -> Outcome = yes ; Outcome = no ),
+    retract(chosen(A, V)),
+    Outcome == yes.
 
 viable_option(A, V) :-
     askable_relevant(A),
@@ -361,7 +379,10 @@ reason_budget(R, Reason) :-
 reason_distance(R, Reason) :-
     selected(distance, D),
     distance(R, D),
-    format(atom(Reason), 'distance match: ~w', [D]).
+    ( walk_minutes(R, M)
+    -> format(atom(Reason), 'distance match: ~w (~w min walk)', [D, M])
+    ;  format(atom(Reason), 'distance match: ~w', [D])
+    ).
 
 reason_dietary(R, Reason) :-
     selected(dietary, D),

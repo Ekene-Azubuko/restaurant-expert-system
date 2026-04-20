@@ -1,32 +1,62 @@
-import os
-import sys
-import subprocess
-from pathlib import Path
-import tkinter as tk
-from tkinter import ttk, messagebox
+"""PyQt5 front-end for the Restaurant Expert System.
 
-# --------------------------------------------------
-# 1) Make SWI visible to PySwip
-# --------------------------------------------------
-if "PYSWIP_SWIPL_HOME" not in os.environ:
+This file wires a dynamic, guided question flow to the Prolog knowledge base
+in restaurant_kb_gui.pl. Prolog drives which question to ask next through
+next_question/3 and reports viable values, so the GUI never hard-codes
+funnel order or branch logic. Three cooperating classes keep responsibilities
+apart: KnowledgeBaseAdapter isolates every PySwip call, SessionController
+holds per-session state and picks the next question, and RestaurantExpertApp
+is the Qt widget that renders controls and relays user actions to the
+controller. Qt replaces Tkinter here because macOS ships an old system Tk
+that does not adapt ttk colours to Dark Mode, leaving our labels invisible;
+Qt renders through its own stack and sidesteps that problem entirely.
+"""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+
+def _resolve_swi_prolog_home():
+    """Point PYSWIP_SWIPL_HOME at the Homebrew swipl library if unset."""
+    if "PYSWIP_SWIPL_HOME" in os.environ:
+        return
     try:
-        prefix = (
-            subprocess.check_output(["brew", "--prefix", "swi-prolog"]).decode().strip()
-        )
-        p = Path(prefix) / "lib" / "swipl"
-        if p.exists():
-            os.environ["PYSWIP_SWIPL_HOME"] = str(p)
+        brew_cmd = ["brew", "--prefix", "swi-prolog"]
+        brew_prefix = subprocess.check_output(brew_cmd).decode().strip()
+        swipl_lib = Path(brew_prefix) / "lib" / "swipl"
+        if swipl_lib.exists():
+            os.environ["PYSWIP_SWIPL_HOME"] = str(swipl_lib)
     except Exception:
         pass
 
-from pyswip import Prolog
 
-# --------------------------------------------------
-# 2) Files / constants
-# --------------------------------------------------
-KB_FILE = Path(__file__).with_name("restaurant_kb_gui.pl")
+_resolve_swi_prolog_home()
 
-ATTRS_SINGLE = [
+from pyswip import Prolog  # noqa: E402
+
+from PyQt5.QtWidgets import (  # noqa: E402
+    QApplication,
+    QButtonGroup,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QRadioButton,
+    QStatusBar,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+KNOWLEDGE_BASE_PATH = Path(__file__).with_name("restaurant_kb_gui.pl")
+
+# Stable order of askables. The Prolog funnel owns runtime ordering through
+# next_question/3, but the GUI needs a deterministic list for its widgets.
+ASKABLE_ATTRIBUTES = [
     "cuisine",
     "budget",
     "distance",
@@ -39,31 +69,27 @@ ATTRS_SINGLE = [
     "open_now",
 ]
 
-DOMAINS = {
+ATTRIBUTE_DOMAINS = {
     "cuisine": [
-        "",
         "italian",
-        "japanese",
         "indian",
         "mexican",
         "korean",
-        "cafe",
         "chinese",
         "mediterranean",
-        "american",
     ],
-    "budget": ["", "low", "medium", "high"],
-    "distance": ["", "near", "moderate", "far"],
-    "dietary": ["", "none", "vegetarian", "vegan", "halal", "gluten_free"],
-    "meal_type": ["", "breakfast", "lunch", "dinner", "snack"],
-    "dining_mode": ["", "dine_in", "takeaway", "delivery"],
-    "spice": ["", "mild", "medium", "spicy"],
-    "group_size": ["", "solo", "small_group", "large_group"],
-    "vibe": ["", "quiet", "casual", "trendy", "cozy", "fast"],
-    "open_now": ["", "yes", "no"],
+    "budget": ["low", "medium", "high"],
+    "distance": ["near", "moderate", "far"],
+    "dietary": ["none", "vegetarian", "vegan", "halal", "gluten_free"],
+    "meal_type": ["breakfast", "lunch", "dinner", "snack"],
+    "dining_mode": ["dine_in", "takeaway", "delivery"],
+    "spice": ["mild", "medium", "spicy"],
+    "group_size": ["solo", "small_group", "large_group"],
+    "vibe": ["quiet", "casual", "trendy", "cozy", "fast"],
+    "open_now": ["yes", "no"],
 }
 
-QUESTION_TEXT = {
+QUESTION_PROMPTS = {
     "cuisine": "What kind of food would you like today?",
     "budget": "How much are you comfortable spending?",
     "distance": "How far are you willing to go from the residence hall?",
@@ -77,243 +103,342 @@ QUESTION_TEXT = {
 }
 
 
-def _to_str(x):
-    return x.decode() if isinstance(x, (bytes, bytearray)) else str(x)
+def _to_plain_str(value):
+    """Decode pyswip bytes or stringify atoms so UI code sees plain str."""
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode()
+    return str(value)
 
 
-# --------------------------------------------------
-# 3) Prolog bridge helpers
-# --------------------------------------------------
-def build_engine():
-    if not KB_FILE.exists():
-        print(f"KB not found: {KB_FILE}")
-        sys.exit(1)
-    pl = Prolog()
-    pl.consult(str(KB_FILE))
-    return pl
+class KnowledgeBaseAdapter:
+    """Thin wrapper over the PySwip engine for the restaurant KB.
 
+    Keeps every Prolog query syntactically local to this class so the rest
+    of the program never needs to think about atom quoting or result shapes.
+    """
 
-def clear_choices(pl):
-    list(pl.query("retractall(chosen(_,_))"))
+    def __init__(self, kb_path):
+        """Consult the Prolog KB; exit early if the file is missing."""
+        if not kb_path.exists():
+            print(f"KB not found: {kb_path}")
+            sys.exit(1)
+        self._prolog = Prolog()
+        self._prolog.consult(str(kb_path))
 
+    def clear_selections(self):
+        """Retract every chosen/2 fact so the session starts from scratch."""
+        list(self._prolog.query("retractall(chosen(_,_))"))
 
-def assert_choice(pl, attr, val):
-    if val:
-        list(pl.query(f"assertz(chosen({attr}, {val}))"))
-
-
-def query_recommendations_with_reasons(pl):
-    sols = list(pl.query("recommend_with_reasons(Restaurant, Reasons)."))
-    out = []
-    seen = set()
-
-    for s in sols:
-        r = s["Restaurant"]
-        if r in seen:
-            continue
-        seen.add(r)
-
-        d = list(pl.query(f"display_name({r}, Name)."))
-        name = _to_str(d[0]["Name"]) if d else _to_str(r)
-
-        addr_q = list(pl.query(f"address({r}, Addr)."))
-        addr = _to_str(addr_q[0]["Addr"]) if addr_q else "Unknown address"
-
-        reasons = [_to_str(x) for x in s["Reasons"]]
-        out.append((name, addr, reasons))
-
-    return out
-
-
-def next_question_info(pl):
-    q = list(pl.query("next_question(A, Viable, Disabled).", maxresult=1))
-    if not q:
-        return None
-    row = q[0]
-    return (
-        _to_str(row["A"]),
-        [_to_str(x) for x in row["Viable"]],
-        [_to_str(x) for x in row["Disabled"]],
-    )
-
-
-# --------------------------------------------------
-# 4) GUI
-# --------------------------------------------------
-class App(tk.Tk):
-    def __init__(self):
-        super().__init__()
-        self.title("Restaurant Expert System")
-        self.geometry("980x680")
-        self.minsize(920, 620)
-
-        style = ttk.Style(self)
-        try:
-            style.theme_use("clam")
-        except Exception:
-            pass
-
-        style.configure("Primary.TButton", padding=10, font=("Helvetica", 12, "bold"))
-        style.configure("Secondary.TButton", padding=9, font=("Helvetica", 11))
-
-        self.pl = build_engine()
-
-        self.current_attr = None
-        self.current_var = tk.StringVar(value="")
-
-        self._build_ui()
-        self.restart()
-
-    def _build_ui(self):
-        header = ttk.Frame(self, padding=(16, 12))
-        header.pack(side=tk.TOP, fill=tk.X)
-
-        ttk.Label(
-            header, text="Restaurant Expert System", font=("Helvetica", 18, "bold")
-        ).pack(anchor="w")
-
-        ttk.Label(
-            header,
-            text="Dynamic guided form using Prolog chosen/2, viable options, and explanations.",
-            font=("Helvetica", 11),
-        ).pack(anchor="w", pady=(2, 6))
-
-        body = ttk.Frame(self)
-        body.pack(fill=tk.BOTH, expand=True)
-
-        self.left = ttk.Frame(body, padding=(16, 8))
-        self.left.pack(side=tk.LEFT, fill=tk.Y)
-
-        self.right = ttk.Frame(body, padding=(12, 12))
-        self.right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        ttk.Label(
-            self.left, text="Current question", font=("Helvetica", 12, "bold")
-        ).pack(anchor="w", pady=(4, 6))
-        self.question_label = ttk.Label(self.left, text="", wraplength=320)
-        self.question_label.pack(anchor="w", pady=(0, 10))
-
-        self.option_frame = ttk.Frame(self.left)
-        self.option_frame.pack(fill=tk.X, pady=(0, 10))
-
-        self.next_btn = ttk.Button(
-            self.left, text="Next >", style="Primary.TButton", command=self.on_next
-        )
-        self.next_btn.pack(anchor="w", pady=(8, 4))
-
-        self.restart_btn = ttk.Button(
-            self.left, text="Restart", style="Secondary.TButton", command=self.restart
-        )
-        self.restart_btn.pack(anchor="w")
-
-        ttk.Label(
-            self.right, text="Recommendations", font=("Helvetica", 13, "bold")
-        ).pack(anchor="w")
-        self.results = tk.Text(self.right, wrap="word", height=28)
-        self.results.pack(fill=tk.BOTH, expand=True, pady=(6, 6))
-        self.results.configure(state=tk.DISABLED)
-
-        self.status = ttk.Label(self, text="Ready.", relief=tk.SUNKEN, anchor="w")
-        self.status.pack(side=tk.BOTTOM, fill=tk.X)
-
-    def restart(self):
-        clear_choices(self.pl)
-        self.results.configure(state=tk.NORMAL)
-        self.results.delete("1.0", tk.END)
-        self.results.configure(state=tk.DISABLED)
-        self.load_next_question()
-
-    def load_next_question(self):
-        info = next_question_info(self.pl)
-
-        for child in self.option_frame.winfo_children():
-            child.destroy()
-
-        self.current_var.set("")
-
-        if info is None:
-            self.current_attr = None
-            self.question_label.config(
-                text="All relevant questions have been answered."
-            )
-            self.show_results()
-            return
-
-        attr, viable, disabled = info
-        self.current_attr = attr
-        self.question_label.config(text=QUESTION_TEXT.get(attr, attr))
-
-        for value in DOMAINS[attr]:
-            if value == "":
-                continue
-            state = tk.NORMAL if value in viable else tk.DISABLED
-            ttk.Radiobutton(
-                self.option_frame, text=value, value=value, variable=self.current_var
-            ).pack(anchor="w", pady=2)
-            if state == tk.DISABLED:
-                self.option_frame.winfo_children()[-1].configure(state=tk.DISABLED)
-
-        self.status.config(text=f"Choose a value for {attr}.")
-
-    def on_next(self):
-        if not self.current_attr:
-            return
-
-        value = self.current_var.get().strip()
+    def assert_selection(self, attribute, value):
+        """Record the user's answer as a chosen/2 fact in the KB."""
         if not value:
-            messagebox.showwarning(
-                "Missing selection", "Please choose one option before continuing."
+            return
+        list(self._prolog.query(f"assertz(chosen({attribute}, {value}))"))
+
+    def next_question(self):
+        """Ask Prolog which askable to pose next and its viable values.
+
+        Returns (attribute, viable_values, disabled_values) or None when the
+        funnel has exhausted the relevant askables.
+        """
+        results = list(
+            self._prolog.query("next_question(A, Viable, Disabled).", maxresult=1)
+        )
+        if not results:
+            return None
+        row = results[0]
+        return (
+            _to_plain_str(row["A"]),
+            [_to_plain_str(value) for value in row["Viable"]],
+            [_to_plain_str(value) for value in row["Disabled"]],
+        )
+
+    def recommendations_with_reasons(self):
+        """Collect unique (name, address, reasons) tuples for current state."""
+        solutions = list(
+            self._prolog.query("recommend_with_reasons(Restaurant, Reasons).")
+        )
+        seen_restaurants = set()
+        results = []
+
+        for solution in solutions:
+            restaurant_atom = solution["Restaurant"]
+            if restaurant_atom in seen_restaurants:
+                continue
+            seen_restaurants.add(restaurant_atom)
+
+            display_rows = list(
+                self._prolog.query(f"display_name({restaurant_atom}, Name).")
+            )
+            display_name = (
+                _to_plain_str(display_rows[0]["Name"])
+                if display_rows
+                else _to_plain_str(restaurant_atom)
+            )
+
+            address_rows = list(
+                self._prolog.query(f"address({restaurant_atom}, Addr).")
+            )
+            address = (
+                _to_plain_str(address_rows[0]["Addr"])
+                if address_rows
+                else "Unknown address"
+            )
+
+            reasons = [_to_plain_str(item) for item in solution["Reasons"]]
+            results.append((display_name, address, reasons))
+
+        return results
+
+
+class SessionController:
+    """Tracks the current question and delegates state changes to the KB."""
+
+    def __init__(self, knowledge_base):
+        """Bind the controller to a KnowledgeBaseAdapter instance."""
+        self._kb = knowledge_base
+        self._current_attribute = None
+
+    @property
+    def current_attribute(self):
+        """Name of the askable currently being posed, or None if finished."""
+        return self._current_attribute
+
+    def start_session(self):
+        """Reset the KB and advance to the first question."""
+        self._kb.clear_selections()
+        return self.advance()
+
+    def advance(self):
+        """Fetch the next question from Prolog and cache its attribute."""
+        next_info = self._kb.next_question()
+        if next_info is None:
+            self._current_attribute = None
+            return None
+        self._current_attribute, _, _ = next_info
+        return next_info
+
+    def record_answer(self, value):
+        """Store the user's pick and move the funnel forward one step."""
+        if not self._current_attribute:
+            return None
+        self._kb.assert_selection(self._current_attribute, value)
+        return self.advance()
+
+    def current_recommendations(self):
+        """Return recommendations that match every selection so far."""
+        return self._kb.recommendations_with_reasons()
+
+
+class RestaurantExpertApp(QMainWindow):
+    """Qt window that drives the guided question flow and shows results."""
+
+    def __init__(self, controller):
+        """Build the window, bind the controller, and start a session."""
+        super().__init__()
+        self._controller = controller
+        self._option_buttons = []
+        self._option_group = None
+
+        self.setWindowTitle("Restaurant Expert System")
+        self.resize(980, 680)
+        self.setMinimumSize(920, 620)
+
+        self._build_layout()
+        self.restart_session()
+
+    def _build_layout(self):
+        """Create the two-pane layout and persistent widgets."""
+        central = QWidget(self)
+        self.setCentralWidget(central)
+
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(16, 12, 16, 12)
+        outer.setSpacing(10)
+
+        title_label = QLabel("Restaurant Expert System")
+        title_font = title_label.font()
+        title_font.setPointSize(18)
+        title_font.setBold(True)
+        title_label.setFont(title_font)
+        outer.addWidget(title_label)
+
+        subtitle_label = QLabel(
+            "Dynamic guided form using Prolog chosen/2, viable options, "
+            "and explanations."
+        )
+        outer.addWidget(subtitle_label)
+
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        outer.addLayout(body, 1)
+
+        left_container = QWidget()
+        left_layout = QVBoxLayout(left_container)
+        left_layout.setContentsMargins(0, 8, 0, 0)
+        left_layout.setSpacing(8)
+        left_container.setMinimumWidth(340)
+        left_container.setMaximumWidth(380)
+        body.addWidget(left_container)
+
+        question_header = QLabel("Current question")
+        header_font = question_header.font()
+        header_font.setPointSize(12)
+        header_font.setBold(True)
+        question_header.setFont(header_font)
+        left_layout.addWidget(question_header)
+
+        self._question_label = QLabel("")
+        self._question_label.setWordWrap(True)
+        left_layout.addWidget(self._question_label)
+
+        self._options_container = QWidget()
+        self._options_layout = QVBoxLayout(self._options_container)
+        self._options_layout.setContentsMargins(0, 0, 0, 0)
+        self._options_layout.setSpacing(4)
+        left_layout.addWidget(self._options_container)
+
+        left_layout.addStretch(1)
+
+        self._next_button = QPushButton("Next >")
+        self._next_button.clicked.connect(self._on_next_clicked)
+        left_layout.addWidget(self._next_button)
+
+        self._restart_button = QPushButton("Restart")
+        self._restart_button.clicked.connect(self.restart_session)
+        left_layout.addWidget(self._restart_button)
+
+        right_container = QWidget()
+        right_layout = QVBoxLayout(right_container)
+        right_layout.setContentsMargins(0, 8, 0, 0)
+        right_layout.setSpacing(6)
+        body.addWidget(right_container, 1)
+
+        results_header = QLabel("Recommendations")
+        results_header_font = results_header.font()
+        results_header_font.setPointSize(13)
+        results_header_font.setBold(True)
+        results_header.setFont(results_header_font)
+        right_layout.addWidget(results_header)
+
+        self._results_text = QTextEdit()
+        self._results_text.setReadOnly(True)
+        right_layout.addWidget(self._results_text, 1)
+
+        self._status_bar = QStatusBar()
+        self._status_bar.showMessage("Ready.")
+        self.setStatusBar(self._status_bar)
+
+    def restart_session(self):
+        """Clear results and restart the question flow from the first askable."""
+        self._results_text.clear()
+        next_info = self._controller.start_session()
+        self._render_question(next_info)
+
+    def _render_question(self, next_info):
+        """Update the left pane with the current question, or finish the flow."""
+        self._clear_option_buttons()
+
+        if next_info is None:
+            self._question_label.setText("All relevant questions have been answered.")
+            self._show_recommendations()
+            return
+
+        attribute, viable_values, _disabled_values = next_info
+        self._question_label.setText(QUESTION_PROMPTS.get(attribute, attribute))
+
+        self._option_group = QButtonGroup(self._options_container)
+        self._option_group.setExclusive(True)
+
+        for value in ATTRIBUTE_DOMAINS[attribute]:
+            radio = QRadioButton(value)
+            if value not in viable_values:
+                radio.setEnabled(False)
+            self._option_group.addButton(radio)
+            self._options_layout.addWidget(radio)
+            self._option_buttons.append(radio)
+
+        self._status_bar.showMessage(f"Choose a value for {attribute}.")
+
+    def _clear_option_buttons(self):
+        """Remove previous-round radio buttons before rendering the next."""
+        for button in self._option_buttons:
+            self._options_layout.removeWidget(button)
+            button.deleteLater()
+        self._option_buttons = []
+        self._option_group = None
+
+    def _selected_option_value(self):
+        """Return the currently checked radio button's text, or None."""
+        for button in self._option_buttons:
+            if button.isChecked():
+                return button.text()
+        return None
+
+    def _on_next_clicked(self):
+        """Record the selection, handle empty input, and advance the flow."""
+        if not self._controller.current_attribute:
+            return
+
+        value = self._selected_option_value()
+        if not value:
+            QMessageBox.warning(
+                self,
+                "Missing selection",
+                "Please choose one option before continuing.",
             )
             return
 
         try:
-            assert_choice(self.pl, self.current_attr, value)
-            self.load_next_question()
-        except Exception as e:
-            messagebox.showerror("Error", str(e))
-            self.status.config(text="Error.")
+            next_info = self._controller.record_answer(value)
+            self._render_question(next_info)
+        except Exception as error:
+            QMessageBox.critical(self, "Error", str(error))
+            self._status_bar.showMessage("Error.")
 
-    def show_results(self):
+    def _show_recommendations(self):
+        """Render the current match list, with a fallback message if empty."""
         try:
-            recs = query_recommendations_with_reasons(self.pl)
-            self.results.configure(state=tk.NORMAL)
-            self.results.delete("1.0", tk.END)
+            recommendations = self._controller.current_recommendations()
+            self._results_text.clear()
 
-            if not recs:
-                self.results.insert(
-                    tk.END, "No exact match for that combination of constraints.\n"
+            if not recommendations:
+                self._results_text.append(
+                    "No exact match for that combination of constraints."
                 )
-                self.results.insert(
-                    tk.END,
-                    "Tip: relax distance, spice, vibe, or open-now preference and try again.\n",
+                self._results_text.append(
+                    "Tip: relax distance, spice, vibe, or open-now "
+                    "preference and try again."
                 )
-                self.results.configure(state=tk.DISABLED)
-                self.status.config(text="No exact match.")
+                self._status_bar.showMessage("No exact match.")
                 return
 
-            for i, (name, addr, reasons) in enumerate(recs, 1):
-                self.results.insert(tk.END, f"{i}. {name}\n")
-                self.results.insert(tk.END, f"   Address: {addr}\n")
-                for r in reasons:
-                    self.results.insert(tk.END, f"   - {r}\n")
-                self.results.insert(tk.END, "\n")
+            for index, (name, address, reasons) in enumerate(recommendations, 1):
+                self._results_text.append(f"{index}. {name}")
+                self._results_text.append(f"   Address: {address}")
+                for reason in reasons:
+                    self._results_text.append(f"   - {reason}")
+                self._results_text.append("")
 
-            self.results.configure(state=tk.DISABLED)
-            self.status.config(text=f"{len(recs)} match(es).")
+            self._status_bar.showMessage(f"{len(recommendations)} match(es).")
 
-        except Exception as e:
-            messagebox.showerror("Error", str(e))
-            self.status.config(text="Error.")
+        except Exception as error:
+            QMessageBox.critical(self, "Error", str(error))
+            self._status_bar.showMessage("Error.")
 
 
-# --------------------------------------------------
-# 5) Main
-# --------------------------------------------------
 def main():
+    """Compose the KB adapter, controller, and view, then run the Qt loop."""
     print("Starting Restaurant Expert System GUI...", flush=True)
-    app = App()
-    app.mainloop()
+    knowledge_base = KnowledgeBaseAdapter(KNOWLEDGE_BASE_PATH)
+    controller = SessionController(knowledge_base)
+
+    qt_app = QApplication(sys.argv)
+    window = RestaurantExpertApp(controller)
+    window.show()
+    exit_code = qt_app.exec_()
     print("Goodbye!", flush=True)
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":
